@@ -49,7 +49,7 @@ Slack (`SLACK_WEBHOOK_URL`) and Discord (`DISCORD_WEBHOOK_URL`) work the same wa
 
 ## What it costs
 
-The [India IPO Tracker](https://apify.com/data_daemon/india-ipo-tracker) charges **$0.003 per report row** on Apify's free plan (26 October 2026). The GMP report has about 30 rows, so a run costs about $0.09 and two runs a day about **$5 a month**; Apify's free plan includes $5 of usage every month. Run once a day (edit the `cron` line) to halve it. `maxCostPerRunUsd` caps every run.
+The [India IPO Tracker](https://apify.com/data_daemon/india-ipo-tracker) charges **$0.005 per report row** on Apify's free plan (since 7 December 2026). The GMP report has about 30 rows, so a run costs about $0.15 and two runs a day (Monday to Saturday) about **$7.80 a month**, more than the $5 of usage Apify's free plan includes every month. Run once a day (edit the `cron` line) to halve it (about $3.90). `maxCostPerRunUsd` caps every run.
 
 ## What the columns mean
 
