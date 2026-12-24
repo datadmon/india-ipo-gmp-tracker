@@ -6,6 +6,13 @@ No scraping code to maintain: a GitHub Actions workflow calls the [India IPO Tra
 
 ![Outputs](https://img.shields.io/badge/output-Telegram%20%7C%20Slack%20%7C%20Discord%20%7C%20CSV%20%7C%20Markdown-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
+## Before you use GMP: what SEBI says
+
+- **To investors**, [press release 75/2026 of 23 November 2026](https://www.sebi.gov.in/sebi_data/attachdocs/nov-2026/1795441481174.pdf): GMP figures are "unofficial, unverified, and unregulated". Do not treat GMP as an indicator of the listing price or of returns, and keep out of GMP-linked transactions. The same release says that publishing GMP "through any mode or platform may be discontinued across the securities market", so think twice before you send this table to a public channel.
+- **To exchanges, registered intermediaries and other SEBI-regulated entities**, [advisory of 16 December 2026](https://www.sebi.gov.in/sebi_data/attachdocs/dec-2026/1797420314167.pdf): do not publish GMP or related information, and do not associate with sites that do, links, feeds and widgets included. If that is you, or you act on behalf of one (agents, distributors, employees), this template is not for you.
+
+Four reports of the same Actor have no GMP column: `subscription` (by investor category), `listingPerformance` (listing-day gains), `ipoList` and `currentIpos`. The `calendar` report has the dates, but shows the GMP next to issues that are about to close.
+
 ## Today's table
 
 [`data/latest.md`](data/latest.md) is rewritten on every run. From the run on 26 October 2026 (10 open or upcoming IPOs out of 30 in the report; a few rows):
@@ -25,7 +32,7 @@ From the second run on, a **Change** column shows the GMP move in ₹ since the 
 1. Click **Use this template → Create a new repository**.
 2. Create a free [Apify](https://apify.com) account, copy your API token from **Console → Settings → Integrations**, and add it in your repository under **Settings → Secrets and variables → Actions** as `APIFY_TOKEN`.
 3. The workflow is already in your copy at [`.github/workflows/ipo-gmp.yml`](.github/workflows/ipo-gmp.yml). If the **Actions** tab asks you to enable workflows, enable them.
-4. For Telegram alerts, create a bot with [@BotFather](https://t.me/BotFather) and add `TELEGRAM_BOT_TOKEN` and your chat or channel ID as `TELEGRAM_CHAT_ID`. Then run **Actions → IPO GMP tracker → Run workflow** once. It runs every day at 10:00 and 18:00 IST.
+4. For Telegram alerts, create a bot with [@BotFather](https://t.me/BotFather) and add `TELEGRAM_BOT_TOKEN` and your chat or channel ID as `TELEGRAM_CHAT_ID`. Then run **Actions → IPO GMP tracker → Run workflow** once. It then runs at 10:00 and 18:00 IST, Monday to Saturday.
 
 ## Configuration
 
@@ -77,6 +84,9 @@ No. GMP is grey-market information published by sites such as InvestorGain and C
 **Can I get subscription by investor category (QIB, NII, retail) or the listing-day gains?**
 Yes, from the same Actor with other reports (`subscription`, `listingPerformance`, `gmpPerformance`, `calendar`); see its [README](https://apify.com/data_daemon/india-ipo-tracker). This repository keeps to the GMP table to stay cheap.
 
+**Can I get the GMP of past days, without waiting for my own snapshots?**
+Yes, for IPOs still in the live list (upcoming, open, or listed in about the last three to four weeks). The Actor's `gmpHistory` report returns one row per IPO and day: `{"reports": ["gmpHistory"], "ipoNames": ["part of the name"]}`. One IPO is about 10 to 25 rows, $0.05 to $0.13 at $0.005 per row. The source shortens older series to a few days, so keep your own snapshots for a longer history. This script does not call that report; run it from the Actor page or the API.
+
 **Why do some SME IPOs show a GMP of 0?**
 InvestorGain shows "₹--" until grey-market quotes appear; the tracker records that as 0.
 
@@ -89,7 +99,7 @@ InvestorGain shows "₹--" until grey-market quotes appear; the tracker records 
 
 ## More templates by Daemon Data
 
-- [india-job-alerts](https://github.com/datadmon/india-job-alerts): daily new-job alerts from IIMJobs, Hirist, Foundit and Instahyre.
+- [india-job-alerts](https://github.com/datadmon/india-job-alerts): daily new-job alerts from IIMJobs, Hirist, Foundit, Instahyre, Apna, Shine and Unstop.
 - [uk-insolvency-monitor](https://github.com/datadmon/uk-insolvency-monitor): alerts when a watchlist company appears in The Gazette (winding-up petitions, administrations).
 - [india-ipo-gmp-tracker](https://github.com/datadmon/india-ipo-gmp-tracker): daily IPO GMP table, GMP history and Telegram alerts.
 
