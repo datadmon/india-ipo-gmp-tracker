@@ -1,20 +1,19 @@
-"""India IPO GMP tracker: today's grey market premium for open and upcoming IPOs, with history and alerts.
+"""Save published rupee premiums for Indian mainboard and SME IPOs.
 
-    export APIFY_TOKEN=...          # https://console.apify.com/settings/integrations
-    python ipo_gmp_tracker.py       # fetches today's GMP table, appends data/gmp-history.csv, writes data/latest.md, sends alerts
-    python ipo_gmp_tracker.py --dry-run
+    python ipo_gmp_tracker.py --dry-run   # show the request without calling Apify
+    python ipo_gmp_tracker.py             # read using APIFY_TOKEN
 
-The figures come from the India IPO Tracker Actor on Apify (InvestorGain's GMP report: mainboard and SME IPOs with
-GMP, subscription, price band, lot size and the open / close / allotment / listing dates). Each run stores one dated
-snapshot, so the repository builds its own GMP history and shows how each IPO's GMP moved since the previous run.
-Standard library only; Python 3.9+. GMP is an unofficial, indicative grey-market figure, not investment advice.
+Quotes may be unavailable. An empty report leaves existing snapshots alone and
+sends no alert. Premiums are unofficial. See the SEBI advisories in the README.
 """
 import argparse
 import csv
 import datetime as dt
 import json
+import math
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -48,21 +47,25 @@ def run_actor(run_input, token, max_charge_usd):
 
 
 def num(v):
+    if isinstance(v, bool):
+        return None
     try:
-        return float(v)
-    except (TypeError, ValueError):
+        value = float(v)
+        return value if math.isfinite(value) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def to_row(today, ipo):
     price, gmp = num(ipo.get("issuePrice")), num(ipo.get("gmp"))
+    percent = num(ipo.get("gmpPercent"))
     return {
         "date": today,
         "ipoName": ipo.get("ipoName") or "",
         "category": ipo.get("category") or "",
         "status": ipo.get("statusLabel") or ipo.get("status") or "",
         "gmp": "" if gmp is None else f"{gmp:g}",
-        "gmpPercent": "" if ipo.get("gmpPercent") is None else f"{num(ipo.get('gmpPercent')):g}",
+        "gmpPercent": "" if percent is None else f"{percent:g}",
         "issuePrice": "" if price is None else f"{price:g}",
         "estimatedListingPrice": "" if price is None or gmp is None else f"{price + gmp:g}",
         "subscription": "" if ipo.get("subscriptionText") in (None, "-") else ipo["subscriptionText"],
@@ -90,7 +93,7 @@ def previous_gmp(history_path, today):
     if not history_path.exists():
         return {}
     with history_path.open(encoding="utf-8", newline="") as f:
-        rows = [r for r in csv.DictReader(f) if r["date"] < today]
+        rows = [r for r in csv.DictReader(f) if r["date"] < today and num(r["gmp"]) is not None]
     if not rows:
         return {}
     last = max(r["date"] for r in rows)
@@ -98,33 +101,48 @@ def previous_gmp(history_path, today):
 
 
 def write_outputs(rows, data_dir):
+    rows = [dict(r) for r in rows if num(r.get("gmp")) is not None]
+    if not rows:
+        print("No numeric rupee quotes. Kept the last snapshot and skipped alerts.")
+        return []
     data_dir.mkdir(parents=True, exist_ok=True)
     history = data_dir / "gmp-history.csv"
-    today = rows[0]["date"] if rows else dt.date.today().isoformat()
+    today = rows[0]["date"]
     before = previous_gmp(history, today)
     existing = []
     if history.exists():
         with history.open(encoding="utf-8", newline="") as f:
-            existing = [r for r in csv.DictReader(f) if r["date"] != today]  # re-running on the same day replaces the snapshot
-    with history.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
-        w.writeheader()
-        w.writerows(existing + rows)
+            prior = list(csv.DictReader(f))
+        earlier = {r["ipoName"] for r in prior if r["date"] == today and num(r["gmp"]) is not None}
+        if earlier.difference(r["ipoName"] for r in rows):
+            print("A quote from earlier today is missing. Kept the earlier snapshot and skipped alerts.")
+            return []
+        existing = [r for r in prior if r["date"] != today]
     live = sorted((r for r in rows if r["status"] in ("Open", "Upcoming")),
                   key=lambda r: (STATUS_ORDER.get(r["status"], 9), r["openDate"], -(num(r["gmpPercent"]) or 0)))
     for r in live:
         prev, cur = before.get(r["ipoName"]), num(r["gmp"])
         r["change"] = "" if prev is None or cur is None else f"{cur - prev:+g}"
-    lines = [f"# IPO GMP today ({today})", "",
-             f"{len(live)} open or upcoming IPOs. GMP is the unofficial grey-market premium in ₹ per share; "
-             "estimated listing price = issue price + GMP. History: [gmp-history.csv](gmp-history.csv).", ""]
+    lines = [f"# IPO quotes saved on {today}", "",
+             f"{len(live)} open or upcoming IPOs with an amount. GMP is an unofficial premium in ₹ per share. "
+             "The estimated price adds the quote to the issue price. See the [saved history](gmp-history.csv).", ""]
     if live:
         lines += ["| IPO | Type | Status | Open – close | Listing | Price ₹ | GMP ₹ | GMP % | Est. listing ₹ | Change | Subscription |",
                   "|---|---|---|---|---|---:|---:|---:|---:|---:|---|"]
         lines += [f"| [{r['ipoName']}]({r['url']}) | {r['category']} | {r['status']} | {day(r['openDate'])} – {day(r['closeDate'])} | "
                   f"{day(r['listingDate'])} | {r['issuePrice']} | {r['gmp']} | {r['gmpPercent']} | {r['estimatedListingPrice']} | "
                   f"{r['change']} | {r['subscription']} |" for r in live]
-    (data_dir / "latest.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Stage both files on this volume. Failed writes leave the saved CSV and table intact.
+    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
+        draft = Path(temp)
+        with (draft / history.name).open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=COLUMNS)
+            w.writeheader()
+            w.writerows(existing)
+            w.writerows({k: r[k] for k in COLUMNS} for r in rows)
+        (draft / "latest.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (draft / history.name).replace(history)
+        (draft / "latest.md").replace(data_dir / "latest.md")
     return live
 
 
@@ -136,7 +154,8 @@ def post_json(url, payload, headers=None):
 
 def notify(live, cfg):
     picked = [r for r in live if (not cfg.get("mainboardOnly") or r["category"] == "Mainboard")
-              and (num(r["gmpPercent"]) or 0) >= cfg.get("minGmpPercent", 0)]
+              and num(r["gmp"]) is not None
+              and (percent := num(r["gmpPercent"])) is not None and percent >= cfg.get("minGmpPercent", 0)]
     if not picked:
         print("nothing to send")
         return
@@ -171,7 +190,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     cfg = json.loads(Path(a.config).read_text(encoding="utf-8"))
-    run_input = {"reports": ["gmp"], "category": cfg.get("category", "all")}
+    run_input = {"reports": ["gmp"], "category": cfg.get("category", "all"), "requireGmp": True}
     if a.dry_run:
         print(json.dumps(run_input))
         return
@@ -180,10 +199,11 @@ def main():
         sys.exit("Set APIFY_TOKEN (Apify Console > Settings > Integrations). In GitHub: Settings > Secrets > Actions.")
     items, status = run_actor(run_input, token, cfg.get("maxCostPerRunUsd", 0.5))
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()  # India date
-    rows = [to_row(today, i) for i in items if i.get("reportType") == "gmp"]
-    print(f"{len(rows)} IPOs in the GMP report | {status}")
+    rows = [to_row(today, i) for i in items if i.get("reportType") == "gmp" and num(i.get("gmp")) is not None]
+    print(f"{len(rows)} IPOs with a numeric rupee quote | {status}")
     live = write_outputs(rows, ROOT / cfg.get("dataDir", "data"))
-    notify(live, cfg.get("notify", {}))
+    if live:
+        notify(live, cfg.get("notify", {}))
 
 
 if __name__ == "__main__":
